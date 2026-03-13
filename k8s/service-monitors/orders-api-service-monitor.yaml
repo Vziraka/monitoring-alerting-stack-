@@ -1,0 +1,26 @@
+# ServiceMonitor tells Prometheus where to scrape the orders-api
+# Without this, Prometheus has no idea our app exists
+# This works because we set serviceMonitorSelector: {} in Helm values (discover all namespaces)
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: orders-api
+  namespace: monitoring
+  labels:
+    # Must match the Helm release name — Prometheus operator uses this to discover rules
+    release: kube-prometheus-stack
+spec:
+  # Look for the orders-api Service in the 'default' namespace
+  # (pods confirmed running in default, not comet)
+  namespaceSelector:
+    matchNames:
+      - default
+  # Target Services with this label — must match labels on the K8s Service object
+  selector:
+    matchLabels:
+      app: orders-api
+  endpoints:
+    # 'http' must match the named port in the K8s Service spec
+    - port: http
+      path: /metrics
+      interval: 15s   # Scrape every 15 seconds

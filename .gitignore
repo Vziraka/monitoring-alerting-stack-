@@ -1,0 +1,17 @@
+# Secrets and credentials — never commit these
+.env
+*.pem
+*.key
+*_accessKeys*
+*_credentials*
+*.csv
+node_modules/
+.DS_Store
+
+# Real Alertmanager/Slack webhook values
+*.yaml.secret
+
+# Terraform state if any
+*.tfstate
+*.tfstate.backup
+.terraform/

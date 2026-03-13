@@ -1,0 +1,13 @@
+node_modules
+.env
+*.pem
+*.key
+*_accessKeys*
+.git
+.gitignore
+README.md
+docs/
+runbooks/
+dashboards/
+k8s/
+helm/

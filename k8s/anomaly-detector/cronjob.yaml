@@ -1,0 +1,50 @@
+# CronJob runs the AI anomaly detector every 5 minutes
+# Pre-requisite: create the secret first:
+#   kubectl create secret generic anomaly-detector-secrets \
+#     --namespace default \
+#     --from-literal=ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" \
+#     --from-literal=SLACK_WEBHOOK_URL="$SLACK_WEBHOOK_URL"
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: anomaly-detector
+  namespace: default
+spec:
+  schedule: "*/5 * * * *"
+  # Don't start a new job if previous one is still running — prevents Slack spam
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: anomaly-detector
+              # Replace YOUR_ACCOUNT_ID with your AWS account ID before deploying
+              # Get it with: aws sts get-caller-identity --query Account --output text
+              image: "YOUR_ACCOUNT_ID.dkr.ecr.us-east-1.amazonaws.com/anomaly-detector:latest"
+              imagePullPolicy: Always
+              env:
+                # Prometheus in-cluster DNS — reachable from any pod inside K8s
+                - name: PROMETHEUS_URL
+                  value: "http://kube-prometheus-stack-prometheus.monitoring:9090"
+                # Load API keys from K8s Secret — never hardcode them here
+                - name: ANTHROPIC_API_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: anomaly-detector-secrets
+                      key: ANTHROPIC_API_KEY
+                - name: SLACK_WEBHOOK_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: anomaly-detector-secrets
+                      key: SLACK_WEBHOOK_URL
+              resources:
+                requests:
+                  cpu: "50m"
+                  memory: "64Mi"
+                limits:
+                  cpu: "200m"
+                  memory: "128Mi"

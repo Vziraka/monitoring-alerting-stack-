@@ -1,0 +1,20 @@
+# ServiceMonitor tells Prometheus where to scrape the catalog-api
+# Identical structure to orders-api — only name and selector differ
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: catalog-api
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  namespaceSelector:
+    matchNames:
+      - default
+  selector:
+    matchLabels:
+      app: catalog-api
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s

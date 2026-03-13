@@ -1,0 +1,88 @@
+# Custom Helm values for kube-prometheus-stack on minikube
+# Production would increase resource limits and enable persistence
+# Install command:
+#   helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+#   helm repo update
+#   helm install kube-prometheus-stack prometheus-community/kube-prometheus-stack \
+#     --namespace monitoring --create-namespace \
+#     --values helm/values/kube-prometheus-stack-values.yaml --wait
+
+grafana:
+  # Default admin password — change before any real deployment
+  adminPassword: "comet-grafana-admin"
+  persistence:
+    # Disabled for minikube — stateful storage is complex locally
+    # Set to true in production with a PVC
+    enabled: false
+  service:
+    # NodePort so we can access Grafana without a cloud LoadBalancer
+    # Use: minikube service kube-prometheus-stack-grafana -n monitoring
+    type: NodePort
+
+prometheus:
+  prometheusSpec:
+    # Keep 7 days of metrics — enough for dev/learning
+    retention: 7d
+    resources:
+      requests:
+        memory: "256Mi"
+        cpu: "100m"
+      limits:
+        memory: "512Mi"
+        cpu: "500m"
+    # Allow Prometheus to discover ServiceMonitors from ANY namespace
+    # Required because our COMET services live in 'comet' namespace
+    # not the 'monitoring' namespace where Prometheus runs
+    serviceMonitorNamespaceSelector: {}
+    serviceMonitorSelector: {}
+    podMonitorNamespaceSelector: {}
+    podMonitorSelector: {}
+
+alertmanager:
+  alertmanagerSpec:
+    resources:
+      requests:
+        memory: "64Mi"
+        cpu: "50m"
+      limits:
+        memory: "128Mi"
+        cpu: "100m"
+    # Mount the Slack webhook secret into the Alertmanager container
+    # Create the secret first:
+    #   kubectl create secret generic alertmanager-slack \
+    #     --namespace monitoring \
+    #     --from-literal=slack_webhook_url="$SLACK_WEBHOOK_URL"
+    secrets:
+      - alertmanager-slack
+  config:
+    global:
+      # Wait 5 minutes before declaring an alert resolved
+      resolve_timeout: 5m
+    route:
+      receiver: 'slack-notifications'
+      # Group related alerts together — one message per group, not per alert
+      group_by: ['alertname', 'job']
+      group_wait: 10s
+      group_interval: 5m
+      repeat_interval: 1h
+      routes:
+        # Critical alerts skip the grouping delay — page immediately
+        - match:
+            severity: critical
+          receiver: 'slack-notifications'
+          group_wait: 5s
+    receivers:
+      - name: 'slack-notifications'
+        slack_configs:
+          # Load the webhook URL from the K8s secret (never hardcode it here)
+          - api_url_file: '/etc/alertmanager/secrets/alertmanager-slack/slack_webhook_url'
+            channel: '#comet-alerts'
+            send_resolved: true
+            title: '{{ if eq .Status "firing" }}:rotating_light:{{ else }}:white_check_mark:{{ end }} {{ .CommonLabels.alertname }}'
+            text: |
+              {{ range .Alerts }}
+              *Alert:* {{ .Annotations.summary }}
+              *Severity:* {{ .Labels.severity }}
+              *Description:* {{ .Annotations.description }}
+              *Runbook:* {{ .Annotations.runbook_url }}
+              {{ end }}

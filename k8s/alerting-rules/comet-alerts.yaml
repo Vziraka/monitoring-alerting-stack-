@@ -1,0 +1,122 @@
+# PrometheusRule CRD — defines when alerts fire for the COMET platform
+# Prometheus evaluates these PromQL expressions every 30 seconds
+# When an expression stays true for the 'for' duration, it fires to Alertmanager
+# Apply with: kubectl apply -f k8s/alerting-rules/comet-alerts.yaml
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: comet-api-alerts
+  namespace: monitoring
+  labels:
+    # REQUIRED: must match the Helm release name for Prometheus operator to load it
+    release: kube-prometheus-stack
+spec:
+  groups:
+
+    # ── API Availability Alerts ─────────────────────────────────────────────
+    - name: comet.api.availability
+      interval: 30s
+      rules:
+
+        # Fire when error rate exceeds 5% — our SLO threshold
+        # 'for: 2m' prevents false positives from brief traffic spikes
+        - alert: HighErrorRate
+          expr: |
+            sum(rate(http_errors_total[5m])) by (job)
+            / sum(rate(http_requests_total[5m])) by (job) > 0.05
+          for: 2m
+          labels:
+            severity: critical
+            team: comet
+          annotations:
+            summary: "High error rate on {{ $labels.job }}"
+            description: "Error rate is {{ $value | humanizePercentage }} (threshold: 5%). Check logs immediately."
+            runbook_url: "https://github.com/Vziraka/monitoring-alerting-stack/blob/main/runbooks/high-error-rate.md"
+
+        # Fire when p95 latency exceeds 400ms — matches our K8s SLO from P4
+        - alert: HighLatencyP95
+          expr: |
+            histogram_quantile(0.95,
+              sum(rate(http_request_duration_seconds_bucket[5m])) by (job, le)
+            ) > 0.4
+          for: 2m
+          labels:
+            severity: warning
+            team: comet
+          annotations:
+            summary: "High p95 latency on {{ $labels.job }}"
+            description: "p95 latency is {{ $value | humanizeDuration }} (threshold: 400ms)"
+            runbook_url: "https://github.com/Vziraka/monitoring-alerting-stack/blob/main/runbooks/high-latency.md"
+
+        # Fire when a service is receiving zero traffic for 5+ minutes
+        # (could mean the service is down or the Ingress is broken)
+        - alert: NoTraffic
+          expr: |
+            sum(rate(http_requests_total[5m])) by (job) == 0
+          for: 5m
+          labels:
+            severity: warning
+            team: comet
+          annotations:
+            summary: "No traffic to {{ $labels.job }}"
+            description: "Zero requests received for 5 minutes — service may be unreachable"
+            runbook_url: "https://github.com/Vziraka/monitoring-alerting-stack/blob/main/runbooks/high-error-rate.md"
+
+    # ── Infrastructure Alerts ───────────────────────────────────────────────
+    - name: comet.infrastructure
+      interval: 30s
+      rules:
+
+        # CPU above 80% for 5 minutes means we may need more replicas or are CPU-bound
+        - alert: PodHighCPU
+          expr: |
+            sum(rate(container_cpu_usage_seconds_total{namespace="default", container!="", container!="POD"}[5m])) by (pod)
+            / sum(kube_pod_container_resource_limits{namespace="default", resource="cpu"}) by (pod) > 0.80
+          for: 5m
+          labels:
+            severity: warning
+            team: comet
+          annotations:
+            summary: "High CPU on pod {{ $labels.pod }}"
+            description: "CPU at {{ $value | humanizePercentage }} of limit for 5 minutes"
+            runbook_url: "https://github.com/Vziraka/monitoring-alerting-stack/blob/main/runbooks/high-cpu.md"
+
+        # More than 3 restarts in 15 minutes = crash loop — fire immediately
+        - alert: PodCrashLooping
+          expr: |
+            increase(kube_pod_container_status_restarts_total{namespace="default"}[15m]) > 3
+          for: 0m
+          labels:
+            severity: critical
+            team: comet
+          annotations:
+            summary: "Pod crash looping: {{ $labels.pod }}"
+            description: "Pod {{ $labels.pod }} restarted {{ $value }} times in 15 minutes"
+            runbook_url: "https://github.com/Vziraka/monitoring-alerting-stack/blob/main/runbooks/pod-crash-loop.md"
+
+        # Pod stuck in Pending = scheduling failure (no nodes, resource requests too high, etc.)
+        - alert: PodStuckPending
+          expr: |
+            kube_pod_status_phase{namespace="default", phase="Pending"} == 1
+          for: 5m
+          labels:
+            severity: warning
+            team: comet
+          annotations:
+            summary: "Pod stuck in Pending: {{ $labels.pod }}"
+            description: "Pod has been Pending for 5+ minutes — check node capacity and resource requests"
+            runbook_url: "https://github.com/Vziraka/monitoring-alerting-stack/blob/main/runbooks/pod-stuck-pending.md"
+
+        # Memory above 90% of limit — OOM kill coming soon
+        - alert: PodHighMemory
+          expr: |
+            sum(container_memory_working_set_bytes{namespace="default", container!="", container!="POD"}) by (pod)
+            / sum(kube_pod_container_resource_limits{namespace="default", resource="memory"}) by (pod) > 0.90
+          for: 3m
+          labels:
+            severity: warning
+            team: comet
+          annotations:
+            summary: "High memory on pod {{ $labels.pod }}"
+            description: "Memory at {{ $value | humanizePercentage }} of limit — OOM kill risk"
+            runbook_url: "https://github.com/Vziraka/monitoring-alerting-stack/blob/main/runbooks/memory-pressure.md"
